@@ -365,7 +365,7 @@ class HyMAPDomains():
         # lead months string
         start_date = datetime(setup.year, setup.month, 1)
         month_strings = [(start_date + relativedelta(months=i)).strftime("%Y%m")
-                         for i in range(setup.config["EXP"]["lead_months"])]
+                         for i in range(setup.config["EXP"]["lead_months"]+1)]
         lead_months = ','.join(month_strings)
 
         par_info = {}
