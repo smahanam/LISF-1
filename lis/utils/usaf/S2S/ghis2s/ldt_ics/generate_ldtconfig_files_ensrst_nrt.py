@@ -33,17 +33,15 @@
 #------------------------------------------------------------------------------
 """
 
-
 # Standard modules
 import os
 import datetime
 import argparse
 import shutil
 import yaml
-import numpy as np
-import netCDF4 as nc
 from ghis2s.bcsd.bcsd_library.nmme_module import NMMEParams
 from ghis2s.shared.logging_utils import TaskLogger
+from ghis2s.shared.lis_restarts import scale_lis_restart
 
 # Global Constants
 _LSM_NAME = ""
@@ -72,70 +70,16 @@ def _recursive_chmod(path, mode):
 def _handle_dates():
     """Collect and return date information."""
     currentdate = datetime.date(FORECAST_YEAR, FORECAST_MONTH, 1)
-    _LOGGER.info(f"Current year / month: {currentdate.year:04d} / {currentdate.month:02d}", subtask=_SUBTASK)
+    _LOGGER.info(f"Current year / month: {currentdate.year:04d} / {currentdate.month:02d}",
+                 subtask=_SUBTASK)
     rstdate = datetime.date(currentdate.year, currentdate.month, 1)
-    _LOGGER.info(f" Rst Start Month Name: {rstdate.strftime('%b')}", subtask=_SUBTASK)
+    _LOGGER.info(f" Rst Start Month Name: {rstdate.strftime('%b')}",
+                 subtask=_SUBTASK)
     prevdate = rstdate - datetime.timedelta(days=1)
-    _LOGGER.info(f" Rst year / month / day: {prevdate.year:04d} / {prevdate.month:02d} / {prevdate.day:02d}"
+    _LOGGER.info(f" Rst year / month / day: {prevdate.year:04d} /"
+                 f"{prevdate.month:02d} / {prevdate.day:02d}"
                  , subtask=_SUBTASK)
     return currentdate, prevdate
-
-def _scale_lis_restart(in_file, out_file, input_ens, target_ens):
-    """Scales a LIS/HYMAP restart file's ntiles dimension safely for 1D and 2D arrays."""
-    with nc.Dataset(in_file, 'r') as src, nc.Dataset(out_file, 'w') as dst:
-        total_tiles = src.dimensions['ntiles'].size
-        actual_tiles = total_tiles // input_ens
-        target_tiles = actual_tiles * target_ens
-
-        for dimname, dim in src.dimensions.items():
-            if dimname == 'ntiles':
-                dst.createDimension(dimname, target_tiles)
-            elif dim.isunlimited():
-                dst.createDimension(dimname, None)
-            else:
-                dst.createDimension(dimname, len(dim))
-                
-        dst.setncatts(src.__dict__)
-
-        for name, variable in src.variables.items():
-            fill_val = variable._FillValue if hasattr(variable, '_FillValue') else None
-            dst.createVariable(name, variable.datatype, variable.dimensions, fill_value=fill_val)
-
-            attrs = {k: variable.getncattr(k) for k in variable.ncattrs() if k != '_FillValue'}
-            if attrs:
-                dst[name].setncatts(attrs)
-
-            if 'ntiles' in variable.dimensions:
-                axis = variable.dimensions.index('ntiles')
-                shp = list(variable.shape)
-                data = src[name][:]
-
-                # [..., actual_tiles, ens_count]
-                new_shape = list(shp)
-                new_shape[axis:axis+1] = [actual_tiles, input_ens]
-                data = data.reshape(new_shape)
-
-                # The ensemble dimension is now located at `axis + 1`
-                ens_axis = axis + 1
-
-                if target_ens < input_ens:
-                    # DOWNSCALE
-                    slices = [slice(None)] * len(new_shape)
-                    slices[ens_axis] = slice(0, target_ens)
-                    data = data[tuple(slices)]
-                else:
-                    # UPSCALE (Wraps members seamlessly)
-                    # Ex 1: 12 -> 15 becomes [0, 1, ..., 11, 0, 1, 2]
-                    # Ex 2: 1 -> 10 becomes [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
-                    wrap_indices = np.arange(target_ens) % input_ens
-                    data = np.take(data, wrap_indices, axis=ens_axis)
-
-                # Compress back into LIS ntiles format
-                final_shape = list(shp)
-                final_shape[axis] = target_tiles
-                dst[name][:] = data.reshape(final_shape)
-            else:
-                dst[name][:] = src[name][:]
 
 def _driver():
     """Main driver"""
@@ -170,7 +114,7 @@ def _driver():
             shutil.copy(lsm_inrstfile, lsm_outrstfile)
             _LOGGER.info(f" Copied NOAHMP401 restart file to {lsm_outrstfile}", subtask=_SUBTASK)
         else:
-            _scale_lis_restart(lsm_inrstfile, lsm_outrstfile, input_ensmems, target_ensmems)
+            scale_lis_restart(lsm_inrstfile, lsm_outrstfile, input_ensmems, target_ensmems)
             _LOGGER.info(f" Scaled NOAHMP401 restart to {target_ensmems} members.",
                          subtask=_SUBTASK)
 
@@ -192,7 +136,7 @@ def _driver():
                 _LOGGER.info(f" Copied {router_upper} restart file to {hymap_outrstfile}",
                              subtask=_SUBTASK)
             else:
-                _scale_lis_restart(hymap_inrstfile, hymap_outrstfile, input_ensmems, target_ensmems)
+                scale_lis_restart(hymap_inrstfile, hymap_outrstfile, input_ensmems, target_ensmems)
                 _LOGGER.info(f" Scaled {router_upper} restart to {target_ensmems} members.",
                              subtask=_SUBTASK)
         else:
@@ -240,6 +184,6 @@ if __name__ == "__main__":
     _TASK_NAME = os.environ.get('SCRIPT_NAME')
     _LOGGER = TaskLogger(_TASK_NAME,
                          os.getcwd(),
-                         f'ldt_ics/generate_ldtconfig_files_ensrst_nrt.py creating ICs files')
+                         'ldt_ics/generate_ldtconfig_files_ensrst_nrt.py creating ICs files')
 
     _driver()

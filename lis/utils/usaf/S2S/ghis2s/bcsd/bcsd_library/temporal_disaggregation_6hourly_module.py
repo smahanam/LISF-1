@@ -231,7 +231,8 @@ def process_ensemble(ens):
                     MODEL_NAME.lower(), fcst_year, fcst_month)
 
         logger.info(f"Reading raw monthly forecast {monthly_infile}", subtask=task_label)
-        monthly_input_raw_datag = load_ncdata(monthly_infile, [logger, task_label])
+        monthly_input_raw_datag = load_ncdata(monthly_infile, [logger, task_label], decode_cf=True,
+                          decode_timedelta=True)
         monthly_input_raw_data = monthly_input_raw_datag.sel(lon=slice(LON1,LON2),
                                                              lat=slice(LAT1,LAT2))
         monthly_input_raw_data = monthly_input_raw_data[FCST_VAR][:,:]
@@ -242,7 +243,8 @@ def process_ensemble(ens):
                                                           fcst_year, fcst_month)
 
         logger.info(f"Reading raw sub-daily forecast {subdaily_infile}", subtask=task_label)
-        input_raw_datag = load_ncdata(subdaily_infile, [logger, task_label],
+        input_raw_datag = load_ncdata(subdaily_infile, [logger, task_label], decode_cf=True,
+                                      decode_timedelta=True,
                                       chunks={'lat': "auto", 'lon': "auto"})
         input_raw_data = input_raw_datag.sel(lon=slice(LON1,LON2),lat=slice(LAT1,LAT2))
         input_raw_data = input_raw_data.chunk({"time": -1, "lat": LAT_CHUNK, "lon": LON_CHUNK})

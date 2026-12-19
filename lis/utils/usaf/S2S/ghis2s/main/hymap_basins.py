@@ -23,6 +23,7 @@ from scipy.ndimage import distance_transform_edt
 import xarray as xr
 import dask
 from dask.diagnostics import ProgressBar
+# pylint: disable=no-member
 import netCDF4 as nc
 from ghis2s.main import s2s_api
 from ghis2s.shared import utils
@@ -68,7 +69,7 @@ class HyMAPDomains():
         domain_masks = domain_masks.assign_coords(lat=mask_xr['lat'].values[:,0],
                                                   lon=mask_xr['lon'].values[0,:])
         if var_name is not None:
-            domain_masks = domain_masks.sel(time=0)['HyMAP_sub-domains']
+            domain_masks = domain_masks['HyMAP_sub-domains']
         return domain_masks
 
     def lis_darun(self, setup):
@@ -443,7 +444,7 @@ class HyMAPDomains():
             return os.path.join(input_path, f'{dom_name}{model}{filename}')
 
         # ----------------------------------------------------------------
-        # 1. Global grid from domain_masks
+        # Get Global grid from domain_masks
         # ----------------------------------------------------------------
         global_lat = self.domain_masks['lat']
         global_lon = self.domain_masks['lon']
@@ -456,7 +457,7 @@ class HyMAPDomains():
         lon_to_idx = {float(v): i for i, v in enumerate(global_lon_vals)}
 
         # ----------------------------------------------------------------
-        # 2. Locate first existing subdomain file
+        # Locate first existing subdomain file
         # ----------------------------------------------------------------
         first_file = None
         for dom_name in self.domains:
@@ -475,7 +476,7 @@ class HyMAPDomains():
             )
 
         # ----------------------------------------------------------------
-        # 3. Classify variables, cxclude 'lat' and 'lon'  coordinate variables
+        # Classify variables, cxclude 'lat' and 'lon'  coordinate variables
         # ----------------------------------------------------------------
         lis_coord_vars = {'lat', 'lon'}
 
@@ -533,7 +534,7 @@ class HyMAPDomains():
             global_file_attrs = dict(first_ds.attrs)
 
         # ----------------------------------------------------------------
-        # 4. Initialise global arrays
+        # Initialise global arrays
         # ----------------------------------------------------------------
         global_vars = {}
 
@@ -551,16 +552,14 @@ class HyMAPDomains():
             }
 
         # ----------------------------------------------------------------
-        # 5. Stitch loop
-        #   5.1. Get domain bounding box in global index space from mask
-        #   5.2. Map subdomain lat/lon coords → global indices via lookup
-        #   5.3. Use subdomain's ACTUAL coordinate coverage as the crop
+        # Stitch loop
+        #   1. Get domain bounding box in global index space from mask
+        #   2. Map subdomain lat/lon coords → global indices via lookup
+        #   3. Use subdomain's ACTUAL coordinate coverage as the crop
         #        extent  handles cases where subdomain file is slightly
-        #        smaller than the mask bounding box (e.g. siberia_2 where
-        #        subdomain starts at lon=58.05 but mask bbox starts at
-        #        lon=57.95)
-        #   5.4. Build local_mask from subdomain's actual coverage
-        #   5.5  Apply mask + NaN filter → write into global array
+        #        smaller than the mask bounding box
+        #   4. Build local_mask from subdomain's actual coverage
+        #   5  Apply mask + NaN filter → write into global array
         # ----------------------------------------------------------------
 
         n_missing = 0
@@ -725,7 +724,7 @@ class HyMAPDomains():
                 )
 
         # ----------------------------------------------------------------
-        # 7. Update global attributes for the stitched domain
+        # Update global attributes for the stitched domain
         # ----------------------------------------------------------------
         global_file_attrs['SOUTH_WEST_CORNER_LAT'] = float(global_lat.values[-1])
         global_file_attrs['SOUTH_WEST_CORNER_LON'] = float(global_lon.values[0])
@@ -740,7 +739,7 @@ class HyMAPDomains():
             global_ds = global_ds.rename(new_dims)
 
         # ----------------------------------------------------------------
-        # 8. Write to netCDF
+        # Write to netCDF
         # ----------------------------------------------------------------
         encoding = {
             var_name: {
@@ -845,7 +844,6 @@ class HyMAPDomains():
 
         # Extract raw dimensions
         with nc.Dataset(ldt_filename, 'r') as src:
-            # Save the exact dimensions and their sizes straight from the source file
             raw_dimensions = {name: dim.size for name, dim in src.dimensions.items()}
 
         # Open with xarray for processing
@@ -869,54 +867,54 @@ class HyMAPDomains():
         # HYMAP-BASED ROUTING CRACK FILLER
         # ---------------------------------------------------------
         print("Performing hydrological routing assignment for cracks...")
-        
+
         basin_mask = ds['HYMAP_basin_mask'].values
         flow_x_global = ds['HYMAP_flow_direction_x'].values
         flow_y_global = ds['HYMAP_flow_direction_y'].values
 
         # Find pixels that actually have a downstream flow direction (ignore -9999.0)
         valid_flow = (flow_x_global > 0) & (flow_y_global > 0) & (basin_mask > 0)
-        
+
         # Convert Fortran 1-based indices to Python 0-based indices for the whole global grid
         target_x_py = np.full_like(flow_x_global, -1, dtype=int)
         target_y_py = np.full_like(flow_y_global, -1, dtype=int)
-        
+
         target_x_py[valid_flow] = flow_x_global[valid_flow].astype(int) - 1
         target_y_py[valid_flow] = flow_y_global[valid_flow].astype(int) - 1
 
         # Iteratively assign crack pixels (1000) by looking at their downstream targets
         changed = True
         iteration = 0
-        while changed and iteration < 100:  # Safety cap of 100 iterations
+        while changed and iteration < 100:
             changed = False
             iteration += 1
-            
+
             # Find pixels that are still cracks (1000) AND have valid downstream flow
             crack_mask = (hymap_subdomains == 1000) & valid_flow
-            
+
             if np.any(crack_mask):
                 # Get the Y/X coordinates of these crack pixels
                 crack_y, crack_x = np.where(crack_mask)
-                
+
                 # Look up their downstream targets
                 tx = target_x_py[crack_y, crack_x]
                 ty = target_y_py[crack_y, crack_x]
-                
+
                 # Find the current subdomain ID of those downstream targets
                 target_domains = hymap_subdomains[ty, tx]
-                
+
                 # We only want to inherit if the downstream pixel is a definitively assigned subdomain
                 # (i.e., >= 1 and <= number of domains)
                 valid_targets = (target_domains >= 1) & (target_domains <= len(self.domains))
-                
+
                 if np.any(valid_targets):
                     # Filter down to the crack pixels that have valid targets
                     crack_y_update = crack_y[valid_targets]
                     crack_x_update = crack_x[valid_targets]
-                    
+
                     # Inherit the downstream pixel's subdomain ID!
                     hymap_subdomains[crack_y_update, crack_x_update] = target_domains[valid_targets]
-                    
+
                     changed = True
                     print(f"  -> Routing fill Iter {iteration}: Inherited {np.sum(valid_targets)} pixels.")
 
@@ -958,11 +956,11 @@ class HyMAPDomains():
         # 4. Check Routed vs Non-Routed (Antarctica/Deserts) remainder overlap
         routed_pixels = np.sum((landmask == 1.0) & (basin_mask > 0) & ~np.isnan(basin_mask))
         non_routed_pixels = total_land - routed_pixels
-        
+
         # Pixels that got assigned to a subdomain but are NOT in the basin mask
         assigned_non_routed = np.sum(
             (hymap_subdomains >= 1) & ((basin_mask <= 0) | np.isnan(basin_mask))
-        )      
+        )
         print(f"  -> Routed land (HyMAP active):      {routed_pixels}")
         print(f"  -> Non-routed land (e.g. deserts):  {non_routed_pixels}")
         print(f"  -> Assigned non-routed pixels:      {assigned_non_routed}")
@@ -973,7 +971,7 @@ class HyMAPDomains():
         else:
             print("❌ WARNING: Domain partition mismatch detected! Check arrays.")
         print("="*55 + "\n")
-        
+
         for i, dom_name in enumerate(self.domains):
             dom_id = i + 1
             print(f"Subsetting and saving domain {dom_id}: {dom_name}...")
@@ -999,7 +997,9 @@ class HyMAPDomains():
 
             cropped_mask = dom_mask[min_y:max_y + 1, min_x:max_x + 1]
 
-            # 1. Update DOMAINMASK and LANDMASK safely
+            # --------------------------------------
+            # Update DOMAINMASK and LANDMASK safely
+            # --------------------------------------
             orig_landmask = subset_ds['LANDMASK'].values == 1.0
             active_land_mask = cropped_mask & orig_landmask
 
@@ -1007,7 +1007,7 @@ class HyMAPDomains():
             subset_ds['LANDMASK'].values = active_land_mask.astype(subset_ds['LANDMASK'].dtype)
 
             # ---------------------------------------------------------
-            # 2. Mask ALL HyMAP routing variables to match the domain
+            # Mask ALL HyMAP routing variables to match the domain
             # ---------------------------------------------------------
             for var in subset_ds.data_vars:
                 if var.startswith('HYMAP_'):
@@ -1019,7 +1019,7 @@ class HyMAPDomains():
                         active_land_mask, var_vals, fill_val).astype(var_vals.dtype)
 
             # -------------------------
-            # 3. Shift Flow Directions
+            # Shift Flow Directions
             # -------------------------
             if 'HYMAP_flow_direction_x' in subset_ds.variables and \
                'HYMAP_flow_direction_y' in subset_ds.variables:
@@ -1082,7 +1082,7 @@ class HyMAPDomains():
                 subset_ds['HYMAP_flow_direction_y'].values = flow_y
 
             # ---------------------------------------------------------
-            # 4. Prevent missing land_grid_area (HyMAP routing divisor)
+            # Prevent missing land_grid_area (HyMAP routing divisor)
             # ---------------------------------------------------------
             if 'land_grid_area' in subset_ds.variables:
                 area_vals = subset_ds['land_grid_area'].values
@@ -1138,7 +1138,9 @@ if __name__ == "__main__":
     with open(args.config_file, 'r', encoding="utf-8") as file:
         config = yaml.safe_load(file)
 
-    hymap = HyMAPDomains(config['SETUP']['supplementarydir'] + '/hymap_domains/10km/')
+    subdomain_val = config.get("EXP", {}).get("routing_model", {}).get("subdomains")
+    subdomain_path = config['SETUP']['supplementarydir'] + f"/hymap_domains/{subdomain_val}/"
+    hymap = HyMAPDomains(subdomain_path)
 
     if args.stitch is not None:
         task_name = os.environ.get('SCRIPT_NAME')

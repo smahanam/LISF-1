@@ -23,9 +23,8 @@ import platform
 import shutil
 import tempfile
 import argparse
-from datetime import datetime, timedelta, date
+from datetime import datetime, timedelta
 from dateutil.relativedelta import relativedelta
-import numpy as np
 import xarray as xr
 import yaml
 from ghis2s.main import s2s_api, walltime
@@ -431,8 +430,9 @@ class S2Srun(DownloadForecasts):
         self.hymap = None
         lats, _ = utils.get_domain_info(self.config_file, coord=True)
         self.resol = f'{round((lats[1] - lats[0])*100)}km'
-        if self.config.get("EXP", {}).get("routing_model", {}).get("subdomains") is True:
-            subdomain_path = self.config['SETUP']['supplementarydir'] + f"/hymap_domains/{self.resol}/"
+        if self.config.get("EXP", {}).get("routing_model", {}).get("subdomains"):
+            subdomain_val = self.config.get("EXP", {}).get("routing_model", {}).get("subdomains")
+            subdomain_path = self.config['SETUP']['supplementarydir'] + f"/hymap_domains/{subdomain_val}/"
             self.hymap = HyMAPDomains(subdomain_path)
 
         if not os.path.exists(self.e2esdir + 'scratch/'):
@@ -1259,7 +1259,7 @@ class S2Srun(DownloadForecasts):
         shutil.copy('ldtics_run.j', 'ldtics_run.sh')
         utils.remove_sbatch_lines('ldtics_run.sh')
         #utils.cylc_job_scripts('ldtics_run.sh', 2, cwd, command_list=[command])
-        
+
         os.chdir(self.e2esdir)
 
     def bcsd(self, clim=None):
@@ -1850,7 +1850,7 @@ class S2Srun(DownloadForecasts):
         # processing dailies multi tasks per job
         l_sub = 27
         if self.resol != '25km':
-            l_sub = 6 
+            l_sub = 6
         slurm_sub = self.split_list(slurm_commands, l_sub)
         for i, sub_val in enumerate(slurm_sub):
             tfile = self.sublist_to_file(sub_val, cwd)
